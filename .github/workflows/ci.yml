@@ -48,6 +48,9 @@ jobs:
           branch: ${{ env.SL_BRANCH }}
           branch-password: ${{ secrets.SL_BRANCH_PASSWORD }}
 
+      - name: Run static checks
+        run: python3 -m unittest discover -s tests -v
+
       - name: Build
         run: dotnet build MER/MER.csproj -c Release -nologo
 
