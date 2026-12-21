@@ -54,9 +54,23 @@ jobs:
       - name: Build
         run: dotnet build MER/MER.csproj -c Release -nologo
 
-      - name: Upload MER.dll
+      - name: Ensure 0Harmony.dll is staged
+        run: |
+          if [ ! -f MER/bin/Release/net48/0Harmony.dll ]; then
+            HARMONY=$(find "$HOME/.nuget/packages/lib.harmony" -path "*/lib/net48/0Harmony.dll" | head -n 1)
+            if [ -z "$HARMONY" ]; then
+              HARMONY=$(find "$HOME/.nuget/packages/lib.harmony" -path "*/lib/net45*/0Harmony.dll" | head -n 1)
+            fi
+            [ -n "$HARMONY" ] || { echo "::error::0Harmony.dll not found in NuGet cache"; exit 1; }
+            cp "$HARMONY" MER/bin/Release/net48/0Harmony.dll
+          fi
+          ls -lh MER/bin/Release/net48/MER.dll MER/bin/Release/net48/0Harmony.dll
+
+      - name: Upload release files
         uses: actions/upload-artifact@v4
         with:
           name: MER-${{ env.SL_BRANCH }}
-          path: MER/bin/Release/net48/MER.dll
+          path: |
+            MER/bin/Release/net48/MER.dll
+            MER/bin/Release/net48/0Harmony.dll
           if-no-files-found: error

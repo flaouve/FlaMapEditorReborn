@@ -65,12 +65,12 @@ jobs:
 
           if [ -n "$NOTES" ]; then
             printf '%s\n' "$NOTES" > release-notes.md
-            gh release create "$TAG" MER.dll \
+            gh release create "$TAG" MER.dll 0Harmony.dll \
               --repo "$GITHUB_REPOSITORY" \
               --title "$TAG" \
               --notes-file release-notes.md
           else
-            gh release create "$TAG" MER.dll \
+            gh release create "$TAG" MER.dll 0Harmony.dll \
               --repo "$GITHUB_REPOSITORY" \
               --title "$TAG" \
               --generate-notes
