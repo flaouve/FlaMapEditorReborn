@@ -24,7 +24,7 @@ on:
 #   3. public
 # Optional secret SL_BRANCH_PASSWORD for branches that have a password.
 env:
-  SL_BRANCH: ${{ inputs.sl_branch || vars.SL_BRANCH || 'public' }}
+  SL_BRANCH: ${{ inputs.sl_branch || vars.SL_BRANCH || 'public-beta' }}
 
 permissions:
   contents: read
