@@ -51,6 +51,18 @@ public class Merge : ICommand
 		}
 
 		string mapName = arguments.At(0);
+		string path;
+		try
+		{
+			path = MapUtils.GetValidatedPath(MER.MapsDir, mapName, ".yml");
+		}
+		catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException)
+		{
+			ListPool<MapSchematic>.Shared.Return(maps);
+			response = $"Invalid output map name '{mapName}': {ex.Message}";
+			return false;
+		}
+
 		MapSchematic outputMap = new(mapName);
 		foreach (MapSchematic map in maps)
 		{
@@ -59,7 +71,6 @@ public class Merge : ICommand
 
 		ListPool<MapSchematic>.Shared.Return(maps);
 
-		string path = Path.Combine(MER.MapsDir, $"{mapName}.yml");
 		File.WriteAllText(path, YamlParser.Serializer.Serialize(outputMap));
 
 		response = $"You've successfully merged {arguments.Count - 1} maps into one!";

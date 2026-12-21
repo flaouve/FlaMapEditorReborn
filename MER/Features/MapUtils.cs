@@ -15,10 +15,26 @@ public static class MapUtils
 
 	public static Dictionary<string, MapSchematic> LoadedMaps { get; private set; } = [];
 
+	public static string GetValidatedPath(string baseDir, string name, string extension = "")
+	{
+		if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains(".."))
+			throw new ArgumentException($"Invalid name: '{name}'", nameof(name));
+
+		string fullBaseDir = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+		string candidatePath = Path.GetFullPath(Path.Combine(fullBaseDir, $"{name}{extension}"));
+
+		if (!candidatePath.StartsWith(fullBaseDir, StringComparison.OrdinalIgnoreCase))
+			throw new UnauthorizedAccessException($"Path traversal detected for name: '{name}'");
+
+		return candidatePath;
+	}
+
 	public static void SaveMap(string mapName)
 	{
 		if (mapName == UntitledMapName)
 			throw new InvalidOperationException("This map name is reserved for internal use!");
+
+		string path = GetValidatedPath(MER.MapsDir, mapName, ".yml");
 
 		if (LoadedMaps.TryGetValue(mapName, out MapSchematic map)) // Map is already loaded
 		{
@@ -33,7 +49,6 @@ public static class MapUtils
 			map = new MapSchematic(mapName).Merge(UntitledMap);
 		}
 
-		string path = Path.Combine(MER.MapsDir, $"{mapName}.yml");
 		File.WriteAllText(path, YamlParser.Serializer.Serialize(map));
 		map.IsDirty = false;
 
@@ -80,7 +95,7 @@ public static class MapUtils
 	{
 		MapSchematic map;
 
-		string path = Path.Combine(MER.MapsDir, $"{mapName}.yml");
+		string path = GetValidatedPath(MER.MapsDir, mapName, ".yml");
 		if (!File.Exists(path))
 		{
 			string error = $"Failed to load map data: File {mapName}.yml does not exist!";
@@ -118,7 +133,7 @@ public static class MapUtils
 	public static SchematicObjectDataList GetSchematicDataByName(string schematicName)
 	{
 		SchematicObjectDataList data;
-		string schematicDirPath = Path.Combine(MER.SchematicsDir, schematicName);
+		string schematicDirPath = GetValidatedPath(MER.SchematicsDir, schematicName);
 		string schematicJsonPath = Path.Combine(schematicDirPath, $"{schematicName}.json");
 		string misplacedSchematicJsonPath = schematicDirPath + ".json";
 

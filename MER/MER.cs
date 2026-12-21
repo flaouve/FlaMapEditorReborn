@@ -93,7 +93,10 @@ public class MER : Plugin<Config>
 
 	private void OnMapFileChanged(object _, FileSystemEventArgs ev)
 	{
-		string mapName = ev.Name.Split('.')[0];
+		if (string.IsNullOrEmpty(ev.Name))
+			return;
+
+		string mapName = Path.GetFileNameWithoutExtension(ev.Name);
 		if (!MapUtils.LoadedMaps.ContainsKey(mapName))
 			return;
 

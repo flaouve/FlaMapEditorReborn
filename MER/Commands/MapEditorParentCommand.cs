@@ -35,6 +35,8 @@ public class MapEditorParentCommand : ParentCommand
 		RegisterCommand(new List());
 		RegisterCommand(new Indicators());
 		RegisterCommand(new Merge());
+		RegisterCommand(new VersionCommand());
+		RegisterCommand(new StaticCheck());
 
 		RegisterCommand(new Position());
 		RegisterCommand(new Rotation());
