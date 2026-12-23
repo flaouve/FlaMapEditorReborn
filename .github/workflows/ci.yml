@@ -21,7 +21,7 @@ on:
 # SCP:SL branch, first match wins:
 #   1. sl_branch input (manual run / called from release.yml)
 #   2. repository variable SL_BRANCH   (Settings → Secrets and variables → Actions → Variables)
-#   3. public
+#   3. public-beta
 # Optional secret SL_BRANCH_PASSWORD for branches that have a password.
 env:
   SL_BRANCH: ${{ inputs.sl_branch || vars.SL_BRANCH || 'public-beta' }}
@@ -39,6 +39,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run static checks
+        run: python3 -m unittest discover -s tests -v
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -47,9 +50,6 @@ jobs:
         with:
           branch: ${{ env.SL_BRANCH }}
           branch-password: ${{ secrets.SL_BRANCH_PASSWORD }}
-
-      - name: Run static checks
-        run: python3 -m unittest discover -s tests -v
 
       - name: Build
         run: dotnet build MER/MER.csproj -c Release -nologo

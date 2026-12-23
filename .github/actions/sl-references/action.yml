@@ -49,7 +49,15 @@ runs:
         for dll in "${DLLS[@]}"; do
           [ -f "$MANAGED/$dll.dll" ] || { echo "::error::Missing $dll.dll"; missing=1; }
         done
-        [ "$missing" = 0 ] || exit 1
+        if [ "$missing" != 0 ]; then
+          echo "::notice::Branch '$SL_BRANCH' may not provide the expected SCP:SL 15.0 assemblies. Downloaded files:"
+          if [ -d "$MANAGED" ]; then
+            ls -1 "$MANAGED" || true
+          else
+            echo "(directory not created)"
+          fi
+          exit 1
+        fi
 
         echo "SL_REFERENCES=$MANAGED" >> "$GITHUB_ENV"
         du -sh "$MANAGED"

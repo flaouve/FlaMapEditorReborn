@@ -32,8 +32,6 @@ jobs:
   ci:
     needs: version
     uses: ./.github/workflows/ci.yml
-    with:
-      sl_branch: ${{ vars.SL_BRANCH || 'public-beta' }}
     secrets: inherit
 
   release:
