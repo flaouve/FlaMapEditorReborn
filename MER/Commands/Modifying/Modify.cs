@@ -6,12 +6,16 @@ using CommandSystem;
 using LabApi.Features.Permissions;
 using LabApi.Features.Wrappers;
 using NorthwoodLib.Pools;
+using MER.Events.Handlers;
 using MER.Features;
+using MER.Features.Audio;
 using MER.Features.Extensions;
 using MER.Features.Objects;
 using MER.Features.Serializable;
+using MER.Features.Serializable.Schematics;
 using MER.Features.ToolGun;
 using Utils.NonAllocLINQ;
+using YamlDotNet.Serialization;
 
 namespace MER.Commands.Modifying;
 
@@ -88,6 +92,33 @@ public class Modify : ICommand
 			return false;
 		}
 
+		// The current schematic would disappear if the new one couldn't be loaded.
+		if (foundProperty.Name == nameof(SerializableSchematic.SchematicName) && arguments.Count > 1)
+		{
+			try
+			{
+				_ = MapUtils.GetSchematicDataByName(string.Join(" ", arguments.Skip(1)));
+			}
+			catch (Exception e)
+			{
+				response = e.Message;
+				return false;
+			}
+		}
+
+		if (foundProperty.Name == nameof(SerializableSpeaker.AudioFile) && arguments.Count > 1)
+		{
+			string audioFile = string.Join(" ", arguments.Skip(1));
+			if (audioFile != "\"\"" && !SpeakerStream.CanPlay(MER.AudioDir, audioFile, out response))
+				return false;
+		}
+
+		object? oldValue = foundProperty.GetValue(instance);
+
+		// Lists are modified in place.
+		if (oldValue is ICollection)
+			oldValue = Activator.CreateInstance(foundProperty.PropertyType, oldValue);
+
 		bool result;
 		if (typeof(ICollection).IsAssignableFrom(foundProperty.PropertyType))
 			result = HandleCollection(out response);
@@ -98,7 +129,7 @@ public class Modify : ICommand
 		if (!result)
 			return false;
 
-		mapEditorObject.UpdateObjectAndCopies();
+		mapEditorObject.UpdateObjectAndCopies(player, foundProperty.Name, oldValue, foundProperty.GetValue(instance));
 		response = "You've successfully modified the object!";
 		return true;
 
@@ -126,21 +157,35 @@ public class Modify : ICommand
 				return false;
 			}
 
+			string id = mapEditorObject.Id;
 			MapSchematic oldMap = mapEditorObject.Map;
-			if (!MapUtils.LoadedMaps.TryGetValue(newMapName, out MapSchematic newMap)) // Map is already loaded
-				if (!MapUtils.TryGetMapData(newMapName, out newMap)) // Map isn't loaded but map file exists
-				{ // Map isn't loaded and map file doesn't exist
-
-					newMap = new MapSchematic(newMapName);
-					MapUtils.LoadedMaps.Add(newMapName, newMap);
+			if (!MapUtils.LoadedMaps.TryGetValue(newMapName, out MapSchematic newMap))
+			{
+				try
+				{
+					newMap = File.Exists(Path.Combine(MER.MapsDir, $"{newMapName}.yml")) ? MapUtils.GetMapData(newMapName) : new MapSchematic(newMapName);
 				}
+				catch (Exception e)
+				{
+					response = e.Message;
+					return false;
+				}
+			}
 
+			// Copies of the same map have objects with the same IDs.
+			if (newMap.ContainsId(id))
+			{
+				response = $"The {newMapName} map already has an object with ID of {id}! Change the ID of this object first.";
+				return false;
+			}
 
-			oldMap.TryRemoveElement(mapEditorObject.Id);
-			newMap.TryAddElement(mapEditorObject.Id, mapEditorObject.Base);
+			MapUtils.LoadedMaps[newMapName] = newMap;
+			oldMap.TryRemoveElement(id);
+			newMap.TryAddElement(id, mapEditorObject.Base);
 
 			oldMap.Reload();
 			newMap.Reload();
+			OnReloaded(player, id, nameof(MapEditorObject.MapName), mapEditorObject.MapName, newMapName);
 			response = "You've successfully modified the object's map!";
 			return true;
 		}
@@ -164,12 +209,20 @@ public class Modify : ICommand
 			mapEditorObject.Map.TryAddElement(newId, mapEditorObject.Base);
 			mapEditorObject.Map.TryRemoveElement(mapEditorObject.Id);
 			mapEditorObject.Map.Reload();
+			ToolGunHandler.ReplaceRecentObjectId(mapEditorObject.Id, newId);
+			OnReloaded(player, newId, nameof(MapEditorObject.Id), mapEditorObject.Id, newId);
 			response = "You've successfully modified the object's ID!";
 			return true;
 		}
 
 		bool HandleCollection(out string response)
 		{
+			if (arguments.Count < 3)
+			{
+				response = $"You need to provide values! Usage: mp modify {foundProperty.Name} <add/remove> <values>";
+				return false;
+			}
+
 			object listInstance = foundProperty.GetValue(instance);
 			Type listType = foundProperty.PropertyType.GetInterfaces().First(x => x.IsGenericType).GetGenericArguments()[0];
 
@@ -246,11 +299,14 @@ public class Modify : ICommand
 				if (foundProperty.PropertyType.IsEnum)
 				{
 					sb.AppendLine();
-					sb.Append($"{foundProperty.PropertyType.ToString().Split('.').Last()} values (use either text name or number, sum numbers for multiple flags)");
+					Type enumType = foundProperty.PropertyType;
+					string flagsHint = enumType.IsDefined(typeof(FlagsAttribute), false) ? ", sum numbers for multiple flags" : string.Empty;
+					sb.Append($"{enumType.Name} values (use either text name or number{flagsHint})");
 					sb.AppendLine();
-					foreach (object value in Enum.GetValues(foundProperty.PropertyType))
+
+					foreach (IGrouping<string, string> names in Enum.GetNames(enumType).GroupBy(name => Enum.Format(enumType, Enum.Parse(enumType, name), "d")))
 					{
-						sb.Append($"- {value} = {Enum.Format(foundProperty.PropertyType, value, "d")}");
+						sb.Append($"- {string.Join(" / ", names)} = {names.Key}");
 						sb.AppendLine();
 					}
 
@@ -273,15 +329,27 @@ public class Modify : ICommand
 				return false;
 			}
 
+			if (foundProperty.Name == nameof(SerializableObject.Room) && !RoomExtensions.TryParseRoomStringId(arguments.At(1), out _, out _, out _))
+			{
+				response = $"Room \"{arguments.At(1)}\" does not exist!";
+				return false;
+			}
+
 			StringBuilder spacedStringBuilder = StringBuilderPool.Shared.Rent(arguments.At(1));
 			for (int i = 1; i < arguments.Count - 1; i++)
 			{
 				spacedStringBuilder.Append($" {arguments.At(1 + i)}");
 			}
 
+			string? newValue = StringBuilderPool.Shared.ToStringReturn(spacedStringBuilder);
+
+			// The game skips empty arguments, so two quotes clear the property. Properties that are optional in map files use null.
+			if (newValue == "\"\"")
+				newValue = foundProperty.GetCustomAttribute<YamlMemberAttribute>()?.DefaultValuesHandling == DefaultValuesHandling.OmitNull ? null : string.Empty;
+
 			try
 			{
-				foundProperty.SetValue(instance, TypeDescriptor.GetConverter(foundProperty.PropertyType).ConvertFromInvariantString(StringBuilderPool.Shared.ToStringReturn(spacedStringBuilder)));
+				foundProperty.SetValue(instance, newValue);
 			}
 			catch (Exception)
 			{
@@ -292,5 +360,15 @@ public class Modify : ICommand
 			response = string.Empty;
 			return true;
 		}
+	}
+
+	// Reloading a map spawns its objects again, so the selected one doesn't exist anymore.
+	private static void OnReloaded(Player player, string id, string propertyName, string oldValue, string newValue)
+	{
+		if (!ToolGunHandler.TryGetObjectById(id, out MapEditorObject mapEditorObject))
+			return;
+
+		ToolGunHandler.SelectObject(player, mapEditorObject);
+		MapObject.OnEdited(new(mapEditorObject, player, propertyName, oldValue, newValue));
 	}
 }

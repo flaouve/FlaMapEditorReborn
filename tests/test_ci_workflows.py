@@ -32,7 +32,7 @@ def read_csproj_references() -> set[str]:
     return {
         elem.attrib["Include"]
         for elem in root.findall(".//Reference")
-        if elem.attrib.get("Include")
+        if elem.attrib.get("Include") and not elem.attrib["Include"].startswith("$(Pkg")
     }
 
 

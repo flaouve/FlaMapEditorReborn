@@ -1,4 +1,5 @@
 using AdminToys;
+using Interactables.Interobjects.DoorUtils;
 using InventorySystem.Items;
 using InventorySystem.Items.Firearms.Attachments;
 using LabApi.Features.Wrappers;
@@ -6,10 +7,14 @@ using MER.Events.Handlers.Internal;
 using MER.Features.Enums;
 using MER.Features.Extensions;
 using MER.Features.Objects;
+using MER.Features.Serializable.Lockers;
+using Mirror;
 using UnityEngine;
-using FirearmPickup = LabApi.Features.Wrappers.FirearmPickup;
+using Utf8Json;
 using LightSourceToy = AdminToys.LightSourceToy;
+using Locker = MapGeneration.Distributors.Locker;
 using PrimitiveObjectToy = AdminToys.PrimitiveObjectToy;
+using SpeakerToy = AdminToys.SpeakerToy;
 using TextToy = AdminToys.TextToy;
 using WaypointToy = AdminToys.WaypointToy;
 
@@ -51,9 +56,12 @@ public class SchematicBlockData
 			BlockType.Pickup => CreatePickup(schematicObject),
 			BlockType.Workstation => CreateWorkstation(),
 			BlockType.Teleport => CreateTeleport(schematicObject),
+			BlockType.Locker => CreateEmpty(),
 			BlockType.Text => CreateText(),
 			BlockType.Interactable => CreateInteractable(schematicObject),
 			BlockType.Waypoint => CreateWaypoint(),
+			BlockType.Door => CreateEmpty(),
+			BlockType.Speaker => CreateSpeaker(schematicObject),
 			_ => CreateEmpty(true)
 		};
 
@@ -78,6 +86,12 @@ public class SchematicBlockData
 			if (!IsStatic)
 				adminToyBase.NetworkMovementSmoothing = 60;
 		}
+
+		// The block itself is an empty object which the locker or door follows.
+		if (BlockType == BlockType.Locker)
+			SpawnLocker(schematicObject, transform);
+		else if (BlockType == BlockType.Door)
+			SpawnDoor(schematicObject, transform);
 
 		return gameObject;
 	}
@@ -115,6 +129,9 @@ public class SchematicBlockData
 
 		primitive.NetworkPrimitiveFlags = primitiveFlags;
 
+		if (Properties.TryGetValue("Animated", out object isAnimated) && Convert.ToBoolean(isAnimated))
+			primitive.gameObject.AddComponent<AnimatedPrimitive>();
+
 		return primitive.gameObject;
 	}
 
@@ -151,23 +168,17 @@ public class SchematicBlockData
 
 		Pickup pickup = Pickup.Create((ItemType)Convert.ToInt32(Properties["ItemType"]), Vector3.zero, Quaternion.identity, Vector3.one, false)!;
 
-		if (pickup is FirearmPickup firearmPickup && Properties.TryGetValue("AttachmentsCode", out object attachmentsCodeObj))
-		{
-			string codeStr = Convert.ToString(attachmentsCodeObj);
-			if (uint.TryParse(codeStr, out uint code) && code != uint.MaxValue)
-			{
-				firearmPickup.AttachmentCode = code;
-			}
-		}
+		if (Properties.ContainsKey("Locked"))
+			PickupEventsHandler.ButtonPickups.Add(pickup.Serial, schematicObject);
 
-		int uses = Properties.TryGetValue("Uses", out object usesObj) ? Convert.ToInt32(usesObj) : 1;
-		if (uses != 1)
+		if (Properties.TryGetValue("Uses", out object usesObj))
 		{
+			int uses = Convert.ToInt32(usesObj);
 			PickupEventsHandler.PickupUsesLeft[pickup.Serial] = uses;
 		}
 
-		if (Properties.ContainsKey("Locked"))
-			PickupEventsHandler.ButtonPickups.Add(pickup.Serial, schematicObject);
+		Properties.TryGetValue("AttachmentsCode", out object attachmentsCode);
+		SerializableItemSpawnpoint.SetupFirearm(pickup, attachmentsCode?.ToString());
 
 		return pickup.GameObject;
 	}
@@ -214,6 +225,62 @@ public class SchematicBlockData
 		primitive.gameObject.AddComponent<TeleportObject>().Init(settings, id!, schematicObject);
 
 		return primitive.gameObject;
+	}
+
+	private void SpawnLocker(SchematicObject schematicObject, Transform blockTransform)
+	{
+		if (Properties.TryGetValue("Chance", out object chance) && UnityEngine.Random.value * 100f >= Convert.ToSingle(chance))
+			return;
+
+		// SL-CustomObjects 2026.12.20 and older saved chambers as a dictionary.
+		if (Properties.TryGetValue("Chambers", out object chambers) && chambers is not IEnumerable<object>)
+		{
+			Logger.Warn($"Locker \"{Name}\" in schematic \"{schematicObject.Name}\" uses an old format. Export the schematic again with a newer version of SL-CustomObjects.");
+			return;
+		}
+
+		SerializableLocker settings = JsonSerializer.Deserialize<SerializableLocker>(JsonSerializer.Serialize(Properties));
+		if (settings.LockerType == LockerType.None || !Enum.IsDefined(typeof(LockerType), settings.LockerType))
+		{
+			Logger.Warn($"Locker \"{Name}\" in schematic \"{schematicObject.Name}\" has an unknown type ({(int)settings.LockerType}). It will not be spawned.");
+			return;
+		}
+
+		// Without this the settings are replaced with the default ones.
+		if (chambers != null)
+			settings._prevType = settings.LockerType;
+
+		Locker locker = GameObject.Instantiate(SerializableLocker.GetPrefab(settings.LockerType));
+		locker.gameObject.AddComponent<SchematicAttachment>().Init(schematicObject, blockTransform);
+		settings.SetupLocker(locker);
+	}
+
+	private void SpawnDoor(SchematicObject schematicObject, Transform blockTransform)
+	{
+		// Utf8Json can't deserialize enums with repeated values, such as DoorType.
+		SerializableDoor settings = new()
+		{
+			DoorType = (DoorType)Convert.ToInt32(Properties["DoorType"]),
+			IsOpen = Properties.TryGetValue("IsOpen", out object isOpen) && Convert.ToBoolean(isOpen),
+			IsLocked = Properties.TryGetValue("IsLocked", out object isLocked) && Convert.ToBoolean(isLocked),
+		};
+
+		if (Properties.TryGetValue("RequiredPermissions", out object requiredPermissions))
+			settings.RequiredPermissions = (DoorPermissionFlags)Convert.ToUInt16(requiredPermissions);
+
+		if (Properties.TryGetValue("RequireAll", out object requireAll))
+			settings.RequireAll = Convert.ToBoolean(requireAll);
+
+		if (!Enum.IsDefined(typeof(DoorType), settings.DoorType))
+		{
+			Logger.Warn($"Door \"{Name}\" in schematic \"{schematicObject.Name}\" has an unknown type ({(int)settings.DoorType}). It will not be spawned.");
+			return;
+		}
+
+		DoorVariant door = settings.CreateDoor();
+		door.gameObject.AddComponent<SchematicAttachment>().Init(schematicObject, blockTransform);
+		settings.SetupDoor(door);
+		NetworkServer.Spawn(door.gameObject);
 	}
 
 	private GameObject CreateText()
@@ -309,5 +376,20 @@ public class SchematicBlockData
 		}
 
 		return waypoint.gameObject;
+	}
+
+	private GameObject CreateSpeaker(SchematicObject schematicObject)
+	{
+		SpeakerToy speaker = GameObject.Instantiate(PrefabManager.Speaker);
+		speaker.NetworkVolume = Convert.ToSingle(Properties["Volume"]);
+		speaker.NetworkIsSpatial = Convert.ToBoolean(Properties["IsSpatial"]);
+		speaker.NetworkMinDistance = Convert.ToSingle(Properties["MinDistance"]);
+		speaker.NetworkMaxDistance = Convert.ToSingle(Properties["MaxDistance"]);
+
+		// The exporter puts the sound next to the .json file of the schematic.
+		if (Properties.TryGetValue("AudioFile", out object audioFile))
+			speaker.gameObject.AddComponent<SpeakerObject>().SetAudio(schematicObject.DirectoryPath, audioFile.ToString(), Convert.ToBoolean(Properties["Loop"]));
+
+		return speaker.gameObject;
 	}
 }

@@ -2,6 +2,7 @@ using AdminToys;
 using Mirror;
 using MER.Events.Handlers;
 using MER.Features.Enums;
+using MER.Features.Serializable;
 using MER.Features.Serializable.Schematics;
 using UnityEngine;
 using Utf8Json;
@@ -21,6 +22,22 @@ public class SchematicObject : MonoBehaviour
 	/// Gets a schematic directory path.
 	/// </summary>
 	public string DirectoryPath { get; private set; }
+
+	/// <summary>
+	/// Gets the map object of this schematic, or <see langword="null"/> if the schematic is not a part of a map.
+	/// </summary>
+	public MapEditorObject? MapEditorObject => _mapEditorObject ??= GetComponent<MapEditorObject>();
+
+	/// <summary>
+	/// Gets the ID of this schematic in <see cref="MapSchematic.Schematics"/>, or <see langword="null"/> if the schematic is not a part of a map.
+	/// </summary>
+	/// <remarks>Copies of one map object in different rooms share the same ID.</remarks>
+	public string? Id => MapEditorObject?.Id;
+
+	/// <summary>
+	/// Gets the name of the map this schematic is a part of, or <see langword="null"/> if the schematic is not a part of a map.
+	/// </summary>
+	public string? MapName => MapEditorObject?.MapName;
 
 	/// <summary>
 	/// Gets or sets the global position of the object.
@@ -140,10 +157,10 @@ public class SchematicObject : MonoBehaviour
 		AddRigidbodies();
 		AddAnimators();
 
-		Schematic.OnSchematicSpawned(new(this, Name));
-
 		return this;
 	}
+
+	private void Start() => Schematic.OnSchematicSpawned(new(this, Name));
 
 	private void CreateRecursiveFromID(int id, List<SchematicBlockData> blocks, Transform parentGameObject)
 	{
@@ -192,7 +209,7 @@ public class SchematicObject : MonoBehaviour
 		else
 			Logger.Warn($"Duplicate ObjectId {block.ObjectId} in schematic '{Name}' (block '{block.Name}'). Skipping ObjectFromId registration.");
 
-		if (block.BlockType != BlockType.Light && TryGetAnimatorController(block.AnimatorName, out RuntimeAnimatorController animatorController))
+		if (TryGetAnimatorController(block.AnimatorName, out RuntimeAnimatorController animatorController))
 			_animators.Add(gameObject, animatorController);
 
 		return gameObject.transform;
@@ -205,9 +222,9 @@ public class SchematicObject : MonoBehaviour
 		if (string.IsNullOrEmpty(animatorName))
 			return false;
 
-		Object? animatorObject = AssetBundle.GetAllLoadedAssetBundles().FirstOrDefault(x => x.mainAsset.name == animatorName)?.LoadAllAssets().First(x => x is RuntimeAnimatorController);
+		AssetBundle? bundle = AssetBundle.GetAllLoadedAssetBundles().FirstOrDefault(x => x.mainAsset.name == animatorName);
 
-		if (animatorObject is null)
+		if (bundle is null)
 		{
 			string path = Path.Combine(DirectoryPath, animatorName);
 
@@ -217,10 +234,11 @@ public class SchematicObject : MonoBehaviour
 				return false;
 			}
 
-			animatorObject = AssetBundle.LoadFromFile(path).LoadAllAssets().First(x => x is RuntimeAnimatorController);
+			bundle = AssetBundle.LoadFromFile(path);
 		}
 
-		animatorController = (RuntimeAnimatorController)animatorObject;
+		// An override controller is in the same file as the controller that it is based on, so the first one may be wrong.
+		animatorController = bundle.mainAsset as RuntimeAnimatorController ?? bundle.LoadAllAssets<RuntimeAnimatorController>().First();
 		return true;
 	}
 
@@ -230,6 +248,17 @@ public class SchematicObject : MonoBehaviour
 		if (!_animators.IsEmpty())
 		{
 			isAnimated = true;
+
+			// Lights need this component before the animators are added. It sets their initial values, which animators remember and can restore later.
+			foreach (GameObject animatedObject in _animators.Keys)
+			{
+				foreach (LightSourceToy light in animatedObject.GetComponentsInChildren<LightSourceToy>())
+				{
+					if (!light.TryGetComponent(out AnimatedLight _))
+						light.gameObject.AddComponent<AnimatedLight>();
+				}
+			}
+
 			foreach (KeyValuePair<GameObject, RuntimeAnimatorController> pair in _animators)
 				pair.Key.AddComponent<Animator>().runtimeAnimatorController = pair.Value;
 		}
@@ -274,6 +303,8 @@ public class SchematicObject : MonoBehaviour
 		NetworkServer.Destroy(gameObject);
 		Schematic.OnSchematicDestroyed(new(this, Name));
 	}
+
+	private MapEditorObject? _mapEditorObject;
 
 	internal Dictionary<int, Transform> ObjectFromId = [];
 

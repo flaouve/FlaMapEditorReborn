@@ -132,6 +132,8 @@ public static class MapUtils
 
 	public static SchematicObjectDataList GetSchematicDataByName(string schematicName)
 	{
+		SchematicArchives.UnpackAll();
+
 		SchematicObjectDataList data;
 		string schematicDirPath = GetValidatedPath(MER.SchematicsDir, schematicName);
 		string schematicJsonPath = Path.Combine(schematicDirPath, $"{schematicName}.json");
@@ -166,12 +168,14 @@ public static class MapUtils
 			throw new FileNotFoundException(error);
 		}
 
+		string json = File.ReadAllText(schematicJsonPath);
+
 		try
 		{
-			data = JsonSerializer.Deserialize<SchematicObjectDataList>(File.ReadAllText(schematicJsonPath));
+			data = JsonSerializer.Deserialize<SchematicObjectDataList>(json);
 			data.Path = schematicDirPath;
 		}
-		catch (JsonParsingException e)
+		catch (Exception e) // Files that are cut off or empty throw other exceptions than JsonParsingException.
 		{
 			string error = $"Failed to load schematic data: File {schematicName}.json has JSON errors!\n{e.ToString().Split('\n')[0]}";
 			Logger.Error(error);
@@ -181,7 +185,11 @@ public static class MapUtils
 		return data;
 	}
 
-	public static string[] GetAvailableSchematicNames() => Directory.GetFiles(MER.SchematicsDir, "*.json", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension).Where(x => !x.Contains('-')).ToArray();
+	public static string[] GetAvailableSchematicNames()
+	{
+		SchematicArchives.UnpackAll();
+		return Directory.GetFiles(MER.SchematicsDir, "*.json", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension).Where(x => !x.Contains('-')).ToArray();
+	}
 
 	public static string GetColoredMapName(string mapName)
 	{

@@ -3,6 +3,7 @@ using LabApi.Features.Permissions;
 using LabApi.Features.Wrappers;
 using MEC;
 using Mirror;
+using MER.Features.Extensions;
 using MER.Features.Objects;
 using MER.Features.Serializable;
 using MER.Features.ToolGun;
@@ -47,9 +48,9 @@ public class Grab : ICommand
 			Timing.KillCoroutines(GrabbingPlayers[player]);
 			GrabbingPlayers.Remove(player);
 
-			Room room = mapEditorObject.Room;
-			mapEditorObject.Base.Position = room.Name == MapGeneration.RoomName.SzExterior ? mapEditorObject.transform.position : mapEditorObject.Room.Transform.InverseTransformPoint(mapEditorObject.transform.position);
-			mapEditorObject.UpdateObjectAndCopies();
+			Vector3 oldPosition = mapEditorObject.Base.Position;
+			mapEditorObject.Base.Position = mapEditorObject.Room.GetRelativePosition(mapEditorObject.transform.position);
+			mapEditorObject.UpdateObjectAndCopies(player, nameof(mapEditorObject.Base.Position), oldPosition, mapEditorObject.Base.Position);
 
 			response = "Ungrabbed";
 			return true;
@@ -91,8 +92,9 @@ public class Grab : ICommand
 		GrabbingPlayers.Remove(player);
 		if (mapEditorObject != null)
 		{
-			mapEditorObject.Base.Position = mapEditorObject.Room.Transform.InverseTransformPoint(mapEditorObject.transform.position);
-			mapEditorObject.UpdateObjectAndCopies();
+			Vector3 oldPosition = mapEditorObject.Base.Position;
+			mapEditorObject.Base.Position = mapEditorObject.Room.GetRelativePosition(mapEditorObject.transform.position);
+			mapEditorObject.UpdateObjectAndCopies(player, nameof(mapEditorObject.Base.Position), oldPosition, mapEditorObject.Base.Position);
 		}
 	}
 
